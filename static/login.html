@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>サーバ利用状況モニタ - ログイン</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --page:#0d0d0d; --surface:#1a1a19; --border:rgba(255,255,255,.10);
+  --ink:#ffffff; --ink2:#c3c2b7; --muted:#898781; --crit:#d03b3b; --accent:#3987e5;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body {
+  background:var(--page); color:var(--ink);
+  font-family:system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;
+  font-size:14px; min-height:100vh; display:flex; align-items:center; justify-content:center;
+}
+.box { background:var(--surface); border:1px solid var(--border); border-radius:12px;
+       padding:32px 36px; width:min(360px, 90vw); }
+h1 { font-size:16px; font-weight:650; margin-bottom:6px; }
+p { color:var(--muted); font-size:12px; margin-bottom:18px; }
+input {
+  width:100%; padding:9px 12px; border-radius:8px; border:1px solid var(--border);
+  background:var(--page); color:var(--ink); font-size:14px; font-family:inherit;
+}
+input:focus { outline:none; border-color:var(--accent); }
+button {
+  width:100%; margin-top:12px; padding:9px; border:none; border-radius:8px;
+  background:var(--accent); color:#fff; font-size:14px; font-weight:600;
+  font-family:inherit; cursor:pointer;
+}
+button:hover { filter:brightness(1.1); }
+#err { display:none; color:var(--crit); font-size:12px; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>サーバ利用状況モニタ</h1>
+  <p>閲覧には共有パスワードが必要です (このブラウザでの入力は初回のみ)</p>
+  <div id="err">パスワードが違います</div>
+  <form method="post" action="/login">
+    <input type="password" name="password" placeholder="共有パスワード" autofocus autocomplete="current-password">
+    <button type="submit">ログイン</button>
+  </form>
+</div>
+<script>
+if (new URLSearchParams(location.search).has("error")) {
+  document.getElementById("err").style.display = "block";
+}
+</script>
+</body>
+</html>

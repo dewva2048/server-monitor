@@ -1,0 +1,23 @@
+# 各サーバのエージェント用 systemd ユニット
+# 1. agent.py を /opt/server-monitor/agent.py に配置
+# 2. 中央サーバの URL を環境に合わせて変更 (LAN の IP でも tailnet の MagicDNS 名でもよい)
+# 3. トークンを /etc/server-monitor.env に書く (chmod 600)
+# 4. sudo cp monitor-agent.service /etc/systemd/system/
+#    sudo systemctl daemon-reload && sudo systemctl enable --now monitor-agent
+
+[Unit]
+Description=Server utilization monitor (agent)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/server-monitor.env
+ExecStart=/usr/bin/python3 /opt/server-monitor/agent.py --server http://192.168.1.10:8100
+# ファイル書き込みはしないので nobody で動く (nvidia-smi 等が動かない場合は一般ユーザに変更)
+User=nobody
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

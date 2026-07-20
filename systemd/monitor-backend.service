@@ -1,0 +1,23 @@
+# バックエンド (agent受信 + 管理API) 用 systemd ユニット
+# 1. ファイル一式を /opt/server-monitor に配置し、User を実在の一般ユーザに変更
+# 2. トークンを /etc/server-monitor.env に書く (server-monitor.env.example 参照, chmod 600)
+# 3. sudo cp monitor-backend.service /etc/systemd/system/
+#    sudo systemctl daemon-reload && sudo systemctl enable --now monitor-backend
+
+[Unit]
+Description=Server utilization monitor (backend: agent ingest + admin API)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/server-monitor.env
+ExecStart=/usr/bin/python3 /opt/server-monitor/backend.py --db /opt/server-monitor/monitor.db
+# monitor.db を書き込むため、/opt/server-monitor に書き込める一般ユーザを指定
+# (frontend と同じユーザにすること。例: sudo chown -R youruser /opt/server-monitor)
+User=youruser
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

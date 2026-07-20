@@ -1,0 +1,40 @@
+# root 権限なしで agent を常駐させる systemd ユーザユニット (systemctl --user 用)
+# ファイルは ~/server-monitor/ に置く想定 (agent.py と token.txt)
+#
+# 1. 配置:
+#      mkdir -p ~/server-monitor
+#      cp agent.py ~/server-monitor/
+#      echo '<共有トークン>' > ~/server-monitor/token.txt
+#      chmod 600 ~/server-monitor/token.txt
+# 2. 下の ExecStart の URL を環境に合わせて変更
+# 3. 登録・起動:
+#      mkdir -p ~/.config/systemd/user
+#      cp monitor-agent-user.service ~/.config/systemd/user/monitor-agent.service
+#      systemctl --user daemon-reload
+#      systemctl --user enable --now monitor-agent
+# 4. ログアウト後・再起動後も動かし続けるため (1回だけ実行):
+#      loginctl enable-linger
+#    (拒否される場合は管理者に enable-linger を頼む)
+#
+# ログ確認: journalctl --user -u monitor-agent -f
+# 状態確認: systemctl --user status monitor-agent
+
+[Unit]
+Description=Server utilization monitor (agent, user service)
+# userspace モードの tailscale (root なし) を併用する場合は、その
+# ユーザユニット名に合わせて起動順を指定するとよい:
+# After=tailscaled.service
+
+[Service]
+Type=simple
+# userspace モードの tailscale 経由で tailnet の宛先へ送る場合はコメントを外す
+# (tailscaled の --outbound-http-proxy-listen のアドレス・ポートに合わせる。
+#  agent.py は http_proxy 環境変数を自動で使うためコード変更は不要)
+# Environment=http_proxy=http://127.0.0.1:7999
+# %h はホームディレクトリに展開される
+ExecStart=/usr/bin/python3 %h/server-monitor/agent.py --server http://192.168.1.10:8100 --token-file %h/server-monitor/token.txt
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>サーバ利用状況モニタ</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --page:#0d0d0d; --surface:#1a1a19; --raised:#242422;
+  --border:rgba(255,255,255,.10);
+  --ink:#ffffff; --ink2:#c3c2b7; --muted:#898781;
+  --grid:#2c2c2a; --baseline:#383835; --track:#2c2c2a;
+  --cpu:#3987e5; --ram:#199e70; --gpu:#c98500;
+  --good:#0ca30c; --warn:#fab219; --crit:#d03b3b;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+html { overflow-anchor:none; } /* 定期再描画でスクロール位置が飛ばないように */
+body {
+  background:var(--page); color:var(--ink);
+  font-family:system-ui,-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;
+  font-size:14px; line-height:1.5;
+}
+header { display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; padding:16px 20px 12px; }
+h1 { font-size:16px; font-weight:650; }
+.ranges { display:flex; gap:6px; }
+.rbtn {
+  background:none; border:1px solid var(--border); color:var(--ink2);
+  padding:3px 11px; border-radius:6px; cursor:pointer; font-size:12px; font-family:inherit;
+}
+.rbtn:hover { background:var(--surface); }
+.rbtn.active { background:var(--raised); color:var(--ink); border-color:transparent; }
+.hinfo { margin-left:auto; display:flex; gap:14px; font-size:12px; color:var(--muted);
+         font-variant-numeric:tabular-nums; }
+.hinfo .err { color:var(--crit); }
+#grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(350px, 1fr));
+        gap:14px; padding:4px 20px 32px; }
+#empty { padding:70px 20px; text-align:center; color:var(--muted); }
+#empty code { display:inline-block; margin-top:12px; padding:8px 14px; background:var(--surface);
+              border:1px solid var(--border); border-radius:8px; color:var(--ink2); font-size:12px; }
+
+.card { background:var(--surface); border:1px solid var(--border); border-radius:10px;
+        padding:14px 16px 12px; }
+.card.offline { opacity:.55; }
+.chead { display:flex; align-items:center; gap:8px; }
+.dot { width:8px; height:8px; border-radius:50%; background:var(--good); flex:none; }
+.offline .dot { background:var(--muted); }
+.host { font-size:15px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hostid { color:var(--muted); font-size:11px; overflow:hidden; text-overflow:ellipsis;
+          white-space:nowrap; flex:none; max-width:40%; }
+.badge { font-size:10px; color:var(--crit); border:1px solid var(--crit);
+         border-radius:4px; padding:0 5px; flex:none; }
+.ago { margin-left:auto; color:var(--muted); font-size:11px; flex:none; }
+.spec { color:var(--muted); font-size:11px; margin:1px 0 10px; }
+
+.row { display:flex; align-items:center; gap:8px; margin:5px 0; }
+.row.gap { margin-top:9px; }
+.lbl { width:42px; flex:none; color:var(--ink2); font-size:11px; }
+.meter { flex:1; height:8px; background:var(--track); border-radius:4px; overflow:hidden; }
+.meter i { display:block; height:100%; border-radius:4px; background:var(--good); }
+.meter i.warn { background:var(--warn); }
+.meter i.crit { background:var(--crit); }
+.val { width:38px; flex:none; text-align:right; font-size:12px; font-variant-numeric:tabular-nums; }
+.sub { width:104px; flex:none; color:var(--muted); font-size:10px; text-align:right;
+       white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+.foot { margin-top:10px; padding-top:8px; border-top:1px solid var(--grid); font-size:11px; }
+.frow { display:flex; gap:8px; margin:2px 0; }
+.fk { flex:none; width:64px; color:var(--muted); }
+.fv { color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+.chartwrap { margin-top:10px; }
+.legend { display:flex; gap:12px; font-size:10px; color:var(--muted); margin-bottom:4px; }
+.legend i { display:inline-block; width:10px; height:2px; margin:0 4px 3px 0; vertical-align:middle; }
+.cw { position:relative; }
+canvas.spark { width:100%; height:70px; display:block; cursor:crosshair; }
+.tip { position:absolute; top:0; left:0; background:var(--raised); border:1px solid var(--border);
+       border-radius:6px; padding:3px 8px; font-size:11px; pointer-events:none; white-space:nowrap;
+       z-index:5; font-variant-numeric:tabular-nums; }
+.tip b { font-weight:600; color:var(--ink2); }
+.tip span { margin-left:8px; }
+.tip i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:3px; }
+.xlab { display:flex; justify-content:space-between; font-size:10px; color:var(--muted); margin-top:2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>サーバ利用状況モニタ</h1>
+  <div class="ranges" id="ranges"></div>
+  <div class="hinfo"><span id="summary">—</span><span id="conn">接続中…</span></div>
+</header>
+<div id="grid"></div>
+<div id="empty" hidden>
+  まだどのサーバからも報告がありません。<br>
+  監視したい各サーバで agent.py を起動してください:<br>
+  <code>python3 agent.py --server http://&lt;このサーバのIP&gt;:8000 --token &lt;トークン&gt;</code>
+</div>
+
+<script>
+"use strict";
+const RANGE_OPTS = [
+  { m: 60,    label: "1時間"  },
+  { m: 360,   label: "6時間"  },
+  { m: 1440,  label: "24時間" },
+  { m: 10080, label: "7日"    },
+];
+const POLL_MS = 5000;      // 最新値の取得間隔
+const HIST_TTL = 60000;    // 履歴の再取得間隔 (サーバ側の記録粒度と同じ 60 秒)
+const GAP_SEC = 180;       // 履歴がこれ以上途切れていたら線をつながない
+
+let rangeMin = +localStorage.getItem("rangeMin") || 360;
+if (!RANGE_OPTS.some(o => o.m === rangeMin)) rangeMin = 360;
+
+let state = { now: 0, servers: [] };
+const hist = new Map();      // host -> {minutes, fetchedAt, data}
+const fetching = new Set();
+const C = {};                // CSS変数を解決した色
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g,
+  c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const nn = v => typeof v === "number" && isFinite(v);
+const two = n => String(n).padStart(2, "0");
+
+function fmtAgo(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return s + "秒前";
+  if (s < 3600) return Math.floor(s / 60) + "分前";
+  if (s < 86400) return Math.floor(s / 3600) + "時間前";
+  return Math.floor(s / 86400) + "日前";
+}
+function fmtUp(s) {
+  if (!nn(s)) return "";
+  return s >= 86400 ? "稼働" + Math.floor(s / 86400) + "日" : "稼働" + Math.floor(s / 3600) + "時間";
+}
+function fmtGB(x) { return nn(x) ? (x >= 100 ? Math.round(x) : x.toFixed(1)) : "?"; }
+function mb2gb(mb) { return nn(mb) ? fmtGB(mb / 1024) : "?"; }
+function rangeLabel() { return RANGE_OPTS.find(o => o.m === rangeMin).label; }
+
+function meterRow(label, p, sub, cls) {
+  const has = nn(p);
+  const w = has ? Math.max(0, Math.min(100, p)) : 0;
+  const lv = !has ? "" : p >= 90 ? "crit" : p >= 70 ? "warn" : "good";
+  return `<div class="row${cls ? " " + cls : ""}"><span class="lbl">${label}</span>` +
+    `<div class="meter"><i class="${lv}" style="width:${w.toFixed(1)}%"></i></div>` +
+    `<span class="val">${has ? Math.round(p) + "%" : "–"}</span>` +
+    `<span class="sub" title="${sub}">${sub}</span></div>`;
+}
+
+function cardHTML(s) {
+  const p = s.payload || {};
+  const interval = nn(p.interval) ? p.interval : 5;
+  const off = state.now - s.ts > Math.max(15, interval * 3);
+  const cpu = p.cpu || {}, mem = p.mem || {};
+  const gpus = Array.isArray(p.gpus) ? p.gpus : [];
+  const users = Array.isArray(p.users) ? p.users : [];
+
+  const spec = [
+    nn(cpu.cores) && cpu.cores ? cpu.cores + "コア" : null,
+    "RAM " + fmtGB(mem.total_gb) + "GB",
+    gpus.length ? "GPU " + gpus.length + "枚" : "GPUなし",
+    fmtUp(p.uptime_sec) || null,
+  ].filter(Boolean).join("・");
+
+  let rows = meterRow("CPU", cpu.percent,
+    "load " + (Array.isArray(cpu.load) && nn(cpu.load[0]) ? cpu.load[0] : "?"));
+  rows += meterRow("RAM", mem.percent, fmtGB(mem.used_gb) + " / " + fmtGB(mem.total_gb) + " GB");
+  gpus.forEach((g, i) => {
+    const name = esc(String(g.name || "").replace(/NVIDIA |GeForce /g, ""));
+    rows += meterRow("GPU" + (nn(g.index) ? g.index : i), g.util, name, "gap");
+    const vp = nn(g.mem_used_mb) && nn(g.mem_total_mb) && g.mem_total_mb > 0
+      ? 100 * g.mem_used_mb / g.mem_total_mb : null;
+    rows += meterRow("VRAM", vp, mb2gb(g.mem_used_mb) + " / " + mb2gb(g.mem_total_mb) + " GB");
+  });
+
+  // GPUプロセスをユーザごとに集計
+  const byUser = new Map();
+  gpus.forEach(g => (Array.isArray(g.procs) ? g.procs : []).forEach(pr => {
+    const u = String(pr.user || "?");
+    byUser.set(u, (byUser.get(u) || 0) + (nn(pr.mem_mb) ? pr.mem_mb : 0));
+  }));
+  const gpuUsers = [...byUser.entries()].sort((a, b) => b[1] - a[1])
+    .map(([u, m]) => esc(u) + " " + mb2gb(m) + "GB").join("・");
+  const userList = users.length
+    ? users.length + "人 — " + esc(users.slice(0, 8).join(", ")) +
+      (users.length > 8 ? " 他" + (users.length - 8) + "人" : "")
+    : "なし";
+
+  const legend =
+    `<span><i style="background:var(--cpu)"></i>CPU</span>` +
+    `<span><i style="background:var(--ram)"></i>RAM</span>` +
+    (gpus.length ? `<span><i style="background:var(--gpu)"></i>GPU</span>` : "");
+
+  const nick = typeof s.nickname === "string" && s.nickname ? s.nickname : null;
+  const nameTitle = nick ? `${esc(nick)} (PC名: ${esc(p.host)})` : esc(p.host);
+  const inner = `<div class="chead"><span class="dot"></span><span class="host" title="${nameTitle}">${esc(nick || p.host)}</span>
+      ${nick ? `<span class="hostid" title="PC名">${esc(p.host)}</span>` : ""}
+      ${off ? '<span class="badge">オフライン</span>' : ""}
+      <span class="ago">${fmtAgo(state.now - s.ts)}</span></div>
+    <div class="spec">${spec}</div>
+    ${rows}
+    <div class="foot">
+      ${gpus.length ? `<div class="frow"><span class="fk">GPU使用者</span><span class="fv" title="${gpuUsers || "なし"}">${gpuUsers || "なし"}</span></div>` : ""}
+      <div class="frow"><span class="fk">ログイン中</span><span class="fv" title="${esc(users.join(", "))}">${userList}</span></div>
+    </div>
+    <div class="chartwrap">
+      <div class="legend">${legend}<span style="margin-left:auto">直近${rangeLabel()}</span></div>
+      <div class="cw"><canvas class="spark" data-host="${esc(p.host)}"></canvas><div class="tip" hidden></div></div>
+      <div class="xlab"><span>${rangeLabel()}前</span><span>現在</span></div>
+    </div>`;
+  return { off, inner, cls: "card" + (off ? " offline" : "") };
+}
+
+function renderAll() {
+  const list = state.servers;
+  $("empty").hidden = list.length > 0;
+  const grid = $("grid");
+  const hosts = list.map(s => (s.payload && s.payload.host) || "");
+  const existing = [...grid.children].map(el => el.dataset.host);
+  const sameLayout = hosts.length === existing.length && hosts.every((h, i) => h === existing[i]);
+  let on = 0;
+  if (sameLayout) {
+    // カード要素を作り直すとスクロール位置が飛ぶため、中身だけ更新する
+    list.forEach((s, i) => {
+      const c = cardHTML(s);
+      if (!c.off) on++;
+      grid.children[i].className = c.cls;
+      grid.children[i].innerHTML = c.inner;
+    });
+  } else {
+    grid.innerHTML = list.map((s, i) => {
+      const c = cardHTML(s);
+      if (!c.off) on++;
+      return `<section class="${c.cls}" data-host="${esc(hosts[i])}">${c.inner}</section>`;
+    }).join("");
+  }
+  $("summary").textContent = list.length ? `オンライン ${on}/${list.length}` : "サーバ 0台";
+  document.querySelectorAll("canvas.spark").forEach(c => {
+    c.addEventListener("mousemove", e => onHover(c, e));
+    c.addEventListener("mouseleave", () => { draw(c); hideTip(c); });
+    draw(c);
+  });
+}
+
+function draw(canvas, hoverTs) {
+  if (!state.now) return;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const t1 = state.now, t0 = t1 - rangeMin * 60;
+  const padT = 3, padB = 3;
+  const X = ts => (ts - t0) / (t1 - t0) * w;
+  const Y = v => padT + (1 - v / 100) * (h - padT - padB);
+
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = C.grid;
+  for (const v of [0, 50, 100]) {
+    const yy = Math.round(Y(v)) + 0.5;
+    ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(w, yy); ctx.stroke();
+  }
+
+  const rec = hist.get(canvas.dataset.host);
+  const pts = rec ? rec.data.points || [] : [];
+  for (const [idx, color] of [[1, C.cpu], [2, C.ram], [3, C.gpu]]) {
+    ctx.beginPath();
+    let pen = false, last = 0;
+    for (const pt of pts) {
+      const v = pt[idx];
+      if (!nn(v)) { pen = false; continue; }
+      if (pen && pt[0] - last > GAP_SEC) pen = false;
+      const x = X(pt[0]), y = Y(Math.max(0, Math.min(100, v)));
+      pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      pen = true; last = pt[0];
+    }
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.stroke();
+  }
+  if (hoverTs != null) {
+    const x = Math.round(X(hoverTs)) + 0.5;
+    ctx.strokeStyle = C.baseline; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+  }
+}
+function drawAll() { document.querySelectorAll("canvas.spark").forEach(c => draw(c)); }
+
+function nearestIdx(pts, ts) {
+  let lo = 0, hi = pts.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m][0] < ts) lo = m + 1; else hi = m; }
+  if (lo > 0 && Math.abs(pts[lo - 1][0] - ts) < Math.abs(pts[lo][0] - ts)) lo--;
+  return lo;
+}
+function onHover(canvas, e) {
+  const rec = hist.get(canvas.dataset.host);
+  const pts = rec ? rec.data.points || [] : [];
+  if (!pts.length || !state.now) return;
+  const rect = canvas.getBoundingClientRect();
+  const t1 = state.now, t0 = t1 - rangeMin * 60;
+  const ts = t0 + (e.clientX - rect.left) / rect.width * (t1 - t0);
+  const pt = pts[nearestIdx(pts, ts)];
+  if (Math.abs(pt[0] - ts) > Math.max(GAP_SEC, (t1 - t0) * 0.03)) { draw(canvas); hideTip(canvas); return; }
+  draw(canvas, pt[0]);
+  const tip = canvas.parentElement.querySelector(".tip");
+  const d = new Date(pt[0] * 1000);
+  let html = `<b>${rangeMin > 1440 ? (d.getMonth() + 1) + "/" + d.getDate() + " " : ""}${two(d.getHours())}:${two(d.getMinutes())}</b>`;
+  for (const [name, v, cv] of [["CPU", pt[1], "--cpu"], ["RAM", pt[2], "--ram"], ["GPU", pt[3], "--gpu"]]) {
+    if (nn(v)) html += `<span><i style="background:var(${cv})"></i>${name} ${Math.round(v)}%</span>`;
+  }
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const x = ((pt[0] - t0) / (t1 - t0)) * rect.width;
+  tip.style.left = Math.max(0, Math.min(rect.width - tip.offsetWidth, x - tip.offsetWidth / 2)) + "px";
+  tip.style.top = (-tip.offsetHeight - 4) + "px";
+}
+function hideTip(canvas) { canvas.parentElement.querySelector(".tip").hidden = true; }
+
+function ensureHist() {
+  for (const s of state.servers) {
+    const host = s.payload && s.payload.host;
+    if (!host) continue;
+    const h = hist.get(host);
+    if (!h || h.minutes !== rangeMin || Date.now() - h.fetchedAt > HIST_TTL) fetchHist(host);
+  }
+}
+async function fetchHist(host) {
+  if (fetching.has(host)) return;
+  fetching.add(host);
+  try {
+    const r = await fetch(`/api/history?host=${encodeURIComponent(host)}&minutes=${rangeMin}`, { cache: "no-store" });
+    if (!r.ok) return;
+    hist.set(host, { minutes: rangeMin, fetchedAt: Date.now(), data: await r.json() });
+    document.querySelectorAll("canvas.spark").forEach(c => { if (c.dataset.host === host) draw(c); });
+  } catch (e) { /* 次回に再試行 */ }
+  finally { fetching.delete(host); }
+}
+
+async function tick() {
+  try {
+    const r = await fetch("/api/servers", { cache: "no-store" });
+    if (r.status === 401) { location.reload(); return; }  // Cookie失効 → ログインページへ
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    state = await r.json();
+    const t = new Date();
+    $("conn").textContent = `更新 ${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`;
+    $("conn").classList.remove("err");
+    renderAll();
+    ensureHist();
+  } catch (e) {
+    $("conn").textContent = "サーバに接続できません";
+    $("conn").classList.add("err");
+  }
+}
+
+function buildRanges() {
+  $("ranges").innerHTML = RANGE_OPTS.map(o =>
+    `<button class="rbtn${o.m === rangeMin ? " active" : ""}" data-m="${o.m}">${o.label}</button>`).join("");
+  $("ranges").querySelectorAll(".rbtn").forEach(b => b.addEventListener("click", () => {
+    rangeMin = +b.dataset.m;
+    localStorage.setItem("rangeMin", rangeMin);
+    buildRanges();
+    renderAll();
+    ensureHist();
+  }));
+}
+
+for (const [k, v] of [["cpu", "--cpu"], ["ram", "--ram"], ["gpu", "--gpu"],
+                      ["grid", "--grid"], ["baseline", "--baseline"]]) {
+  C[k] = getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+}
+buildRanges();
+tick();
+setInterval(tick, POLL_MS);
+window.addEventListener("resize", drawAll);
+</script>
+</body>
+</html>

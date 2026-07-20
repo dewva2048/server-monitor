@@ -1,0 +1,20 @@
+# フロントエンド (公開Web) 用 systemd ユニット。トークンは不要
+# 1. User を backend と同じ一般ユーザに変更 (SQLite WAL を共有するため)
+# 2. sudo cp monitor-frontend.service /etc/systemd/system/
+#    sudo systemctl daemon-reload && sudo systemctl enable --now monitor-frontend
+# 3. 公開するには: sudo tailscale funnel --bg 8080
+
+[Unit]
+Description=Server utilization monitor (frontend: public dashboard)
+After=network-online.target monitor-backend.service
+Wants=network-online.target monitor-backend.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/server-monitor/frontend.py --db /opt/server-monitor/monitor.db
+User=youruser
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
