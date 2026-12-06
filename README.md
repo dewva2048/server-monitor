@@ -1,8 +1,8 @@
 # サーバ利用状況モニタ
 
-研究室などで共同利用しているサーバ (各自が ssh して使う PC) の CPU / RAM / GPU の
+共同利用しているサーバ (各自が ssh して使う PC) の CPU / RAM / GPU の
 利用状況を 1 か所に集めて、ブラウザから一覧できるようにするツールです。
-ダッシュボードは Tailscale Funnel でインターネットに公開できます (学外から閲覧可)。
+ダッシュボードは Tailscale Funnel でインターネットに公開できます (遠隔からも閲覧可)。
 
 ```
 [監視対象サーバ ×N]
@@ -56,7 +56,7 @@ python3 frontend.py &
 ```sh
 curl -X POST http://127.0.0.1:8200/api/config \
      -H "X-Auth-Token: $(cat token.txt)" -H "Content-Type: application/json" \
-     -d '{"view_password":"研究室で共有する閲覧パスワード"}'
+     -d '{"view_password":"閲覧者で共有するパスワード"}'
 ```
 
 閲覧パスワードはトークンとは**別の文字列**にしてください (閲覧者に管理権限を与えないため)。
@@ -74,7 +74,7 @@ python3 agent.py --server http://<中央サーバ>:8100 --token-file ~/.monitor_
 
 `--server` の接続先はどちらでも動きます:
 
-- **学内 LAN**: `http://192.168.x.x:8100` (中央サーバの LAN の IP)
+- **LAN**: `http://192.168.x.x:8100` (中央サーバの LAN の IP)
 - **tailnet**: `http://<中央サーバのMagicDNS名>:8100` または `http://100.x.y.z:8100`
   (エージェント側のサーバも tailnet に参加している場合。WireGuard で暗号化される)
 
@@ -100,7 +100,7 @@ systemd なら `Environment=http_proxy=http://127.0.0.1:7999` を [Service] に�
 ## 3. ダッシュボードを見る
 
 - 中央サーバ上で確認: `http://127.0.0.1:8080/`
-- 学内 LAN に直接公開したい場合: `frontend.py --host 0.0.0.0` で起動して `http://<中央サーバ>:8080/`
+- LAN に直接公開したい場合: `frontend.py --host 0.0.0.0` で起動して `http://<中央サーバ>:8080/`
 
 初回アクセス時に閲覧パスワードを入力します (ブラウザごとに初回のみ、90 日間有効。
 パスワードを変更すると全員再ログイン)。表示内容: CPU / RAM / GPU 使用率・VRAM・
@@ -131,7 +131,7 @@ tailscale ip -4        # このサーバの tailnet IP (100.x.y.z) を確認
 3. `https://<ホスト名>.<tailnet名>.ts.net/` にログインページが出れば成功。
    TLS は Tailscale が終端するので証明書の用意は不要です
 
-学外に出したくない (tailnet 参加者だけに見せたい) 場合は、代わりに
+インターネットに出したくない (tailnet 参加者だけに見せたい) 場合は、代わりに
 `sudo tailscale serve --bg 8080` を使います。
 
 > **注意**: funnel / serve に向けてよいのは **8080 (frontend) だけ**です。
@@ -185,8 +185,8 @@ api /api/delete '{"host":"gpu01"}'                      # サーバの登録ご�
 | トークンの扱い | `--token-file` / 環境変数を推奨 (コマンドライン引数は `ps` で他ユーザに見える)。systemd は EnvironmentFile 方式 |
 
 既知の割り切り: LAN 上の agent→backend は平文 HTTP です (署名により偽装・改ざん・
-リプレイは不可だが、利用状況データ自体は見えうる)。気になる場合は agent も tailnet
-経由で送ってください。
+リプレイは不可だが、利用状況データ自体は同一ネットワーク上で見えうる)。気になる場合は
+agent も tailnet 経由で送れば WireGuard で暗号化されます。
 
 ## 常駐化 (systemd)
 
